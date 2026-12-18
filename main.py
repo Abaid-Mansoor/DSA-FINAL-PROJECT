@@ -51,6 +51,7 @@ def main():
 
     #init command
     init_parser = subparsers.add_parser("init", help = "Initialize a new repository")
+    init_parser=subparsers.add_parser("add",help="Initialize a new repository")
     args = parser.parse_args()
 
     if not args.command:
