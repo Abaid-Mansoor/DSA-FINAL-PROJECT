@@ -5,6 +5,8 @@ import sys
 import json
 import hashlib
 import zlib
+from typing import List
+from typing import Tuple
 from typing import Dict
 
 class GitObject:
@@ -42,6 +44,26 @@ class Blob(GitObject):
 
     def get_content(self)->bytes:
         return self.content
+
+class Tree(GitObject):
+    def __init__(self, entries: List[Tuple[str, str, str]]):
+        self.entries = entries or []
+        content = self._serialize_entries()
+        super().__init__("tree", content)
+
+    def _serialize_entries(self) -> bytes:
+        #<mode> <name>\0<hash>
+        content = b""
+        for mode, name, obj_hash in sorted(self.entries):
+            content += f"{mode} {name}\0".encode()
+            content += bytes.fromhex(obj_hash)
+
+        return content
+
+    def add_entry(self, mode: str, name: str, obj_hash: str):
+        self.entries.append((mode, name, obj_hash))
+        self.content = self._serialize_entries()
+
 
 
 
@@ -173,7 +195,15 @@ class Repository:
         else:
             raise ValueError(f"Path {path} is neither a file nor a directory")
 
+    def create_tree_from_index(self):
+        index= self.load_index()
+        if not index:
+            tree = Tree()
+            return self.store_object(tree)
+        
     def commit(self, message: str, author: str = "Pygit User <user@pygit.com>"):
+        #create a tree object from the index (staging area)
+        tree_hash = self.create_tree_from_index(self)
         pass
 
 
