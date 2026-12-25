@@ -160,7 +160,6 @@ class Repository:
 
 
 
-
     def add_path(self,path:str)->None:
         full_path=self.path / path
 
@@ -173,6 +172,9 @@ class Repository:
             self.add_directory(path)
         else:
             raise ValueError(f"Path {path} is neither a file nor a directory")
+
+    def commit(self, message: str, author: str = "Pygit User <user@pygit.com>"):
+        pass
 
 
 def main():
@@ -191,6 +193,11 @@ def main():
     #add command
     add_parser=subparsers.add_parser("add",help="Add files and directories to the staging area")
     add_parser.add_argument("paths",nargs="+",help="Files and directories to add")
+
+    #commit command
+    commit_parser = subparsers.add_parser("commit", help="Create a new commit")
+    commit_parser.add_argument("-m", "--message", help="Commit message", required=True)
+    commit_parser.add_argument("--author", help="Author name and email")
 
 
     args = parser.parse_args()
@@ -215,6 +222,15 @@ def main():
 
             for path in args.paths:
                 repo.add_path(path)
+
+        elif args.command=="commit":
+            if not repo.git_dir.exists():
+                print("Not a git repository")
+                return
+
+            author = args.author or "PyGit user <user@pygit.com>"
+            repo.commit(args.message, author)
+
             
     except Exception as e:
         print(f"Error: {e}")
