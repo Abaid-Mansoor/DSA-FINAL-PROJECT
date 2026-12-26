@@ -8,6 +8,7 @@ import zlib
 from typing import List
 from typing import Tuple
 from typing import Dict
+import time
 
 class GitObject:
     def __init__(self,obj_type:str,content:bytes):
@@ -35,6 +36,68 @@ class GitObject:
         obj_type,_=header.split(" ")
 
         return cls(obj_type,content)
+
+
+
+class Commit(GitObject):
+    def __init__(self,
+                tree_hash:str,
+                parent_hashes:List[str],
+                author:str,
+                commiter:str,
+                timestamp:int=None,
+                message:str
+                ):
+        self.tree_hash=tree_hash
+        self.parent_hashes=parent_hashes
+        self.author=author
+        self.commiter=commiter
+        self.timestamp=timestamp or int(time.time())
+        self.message=message
+        content=self._serialize_commit()
+        super().__init__("commit", content)
+
+
+    def _serialize_commit(self):
+        lines=[f"tree {self.tree_hash}"]
+        for parent in self.parent_hashes:
+            lines.append(f"parent {parent}")
+
+        lines.append(f"author {self.author} {self.timestamp} +0000")
+        lines.append(f"commiter {self.commiter} {self.timestamp} +0000")
+        lines.append("")
+        lines.append(self.message)
+        return "\n".join(lines).encode()
+
+    @classmethod
+    def from_content(cls,content:bytes)->bytes:
+        lines=content.decode().split("\n")
+        tree_hash=None
+        parent_hashes=[]
+        author=None
+        commiter=None
+        message_start=0
+
+        for i,line in enumerate(lines):
+            if line.startswith("tree "):
+                tree_hash=line[5:]
+            elif line.startswith("parent "):
+                parent_hashes.append(line[7:])
+            elif line.startswith("author "):
+                author_parts=line[7:].rsplit(" ",2)
+                author=author_parts[0]
+                timestamp=int(author_parts[1])
+            elif line.startswith("commiter "):
+                commiter_parts=line[10:].rsplit(" ",2)
+                commiter=commiter_parts[0]
+            elif line=="":
+                message_start=i+1
+                break
+
+        message="\n".join(lines[message_start:])
+
+        commit=cls(tree_hash,parent_hashes,author,commiter,message,timestamp)
+        return commit
 
 
 
@@ -260,11 +323,50 @@ class Repository:
 
         return create_tree_recursive(root_entries)
                     
+
+    def get_current_branch(self)->str:
+        if not self.head_file.exists():
+            return "master"
+
+        head_content=self.head_file.read_text().strip()
+        if head_content.startswith("ref: refs/heads/"):
+            return head_content[16:]
+
+        return "HEAD" #detached head
+
+
+    def get_branch_commit(self, current_branch:str):
+        branch_file=self.heads_dir / current_branch
+
+        if branch_file.exists():
+            return branch_file.read_text().strip()
+
+        return None
+
         
     def commit(self, message: str, author: str = "Pygit User <user@pygit.com>"):
         #create a tree object from the index (staging area)
         tree_hash = self.create_tree_from_index(self)
-        pass
+
+        current_branch=self.get_current_branch()
+        parent_commit=self.get_branch_commit(current_branch)
+        parent_hashes=[parent_commit] if parent_commit else []
+
+        commit=Commit(
+            tree_hash=tree_hash,
+            parent_hashes=parent_hashes,
+            author=author,
+            commiter=author,
+            message=message
+        )
+
+        commit_hash=self.store_object(commit)
+
+        self.save_index({})
+
+        print(f"Created commit {commit_hash} on branch {current_branch}")
+
+        return commit_hash
 
 
 def main():
