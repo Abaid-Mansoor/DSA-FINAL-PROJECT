@@ -64,7 +64,23 @@ class Tree(GitObject):
         self.entries.append((mode, name, obj_hash))
         self.content = self._serialize_entries()
 
+    @classmethod
+    def from_content(cls,content:bytes)->Tree:
+        tree=cls()
+        i=0
+        while i<len(content):
+            null_idx=content.find(b"\0",i)
+            if null_idx==-1:
+                break
 
+            mode_name=content[i:null_idx].decode()
+            mode,name=mode_name.split(" ",1)
+            obj_hash=content[null_idx+1:null_idx+21].hex()
+            tree.entries.append((mode,name,obj_hash))
+
+            i+=null_idx+21
+
+        return tree
 
 
 
@@ -200,6 +216,50 @@ class Repository:
         if not index:
             tree = Tree()
             return self.store_object(tree)
+
+        dirs={}
+        files={}
+
+        for file_path,blob_hash in index.items():
+            parts=file_path.split("/")
+            if len(parts)==1:
+                # file in root
+                files[parts[0]]=blob_hash
+            else:
+                dir_name=parts[0]
+                if dir_name not in dirs:
+                    dirs[dir_name]={}
+
+                current=dirs[dir_name]
+
+                # not including the last element bcz its the file
+                for part in parts[1:-1]:
+                    if part not in current:
+                        current[part]={}
+
+                    current=current[part]
+
+                current[parts[-1]]=blob_hash
+
+        def create_tree_recursive(entries_dict:Dict):
+            tree=Tree()
+
+            for name,blob_hash in entries_dict.items():
+                if isinstance(blob_hash,str):
+                    tree.add_entry("100644",name,blob_hash)
+
+                if isinstance(blob_hash,dict):
+                    subtree_hash=create_tree_recursive(blob_hash)
+                    tree.add_entry("40000",name,subtree_hash)
+
+            return self.store_object(tree)
+
+        root_entries={**files}
+        for dir_name,dir_contents in dirs.items():
+            root_entries[dir_name]=dir_contents
+
+        return create_tree_recursive(root_entries)
+                    
         
     def commit(self, message: str, author: str = "Pygit User <user@pygit.com>"):
         #create a tree object from the index (staging area)
