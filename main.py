@@ -30,7 +30,7 @@ class GitObject:
 
         # converting \0 to bytes so it can be searched in byte format of obj
         null_idx=decompressed.find(b"\0")
-        header=decompressed[:null_idx]
+        header=decompressed[:null_idx].decode()
         content=decompressed[null_idx+1:]
 
         obj_type,_=header.split(" ")
@@ -45,8 +45,8 @@ class Commit(GitObject):
                 parent_hashes:List[str],
                 author:str,
                 commiter:str,
+                message:str,
                 timestamp:int=None,
-                message:str
                 ):
         self.tree_hash=tree_hash
         self.parent_hashes=parent_hashes
@@ -109,7 +109,7 @@ class Blob(GitObject):
         return self.content
 
 class Tree(GitObject):
-    def __init__(self, entries: List[Tuple[str, str, str]]):
+    def __init__(self, entries: List[Tuple[str, str, str]] = None):
         self.entries = entries or []
         content = self._serialize_entries()
         super().__init__("tree", content)
@@ -274,6 +274,18 @@ class Repository:
         else:
             raise ValueError(f"Path {path} is neither a file nor a directory")
 
+
+
+    def load_object(self, obj_hash: str) -> GitObject:
+        obj_dir = self.objects_dir / obj_hash[:2]
+        obj_file = obj_dir / obj_hash[2:]
+
+        if not obj_file.exists():
+            raise FileNotFoundError(f"Object {obj_hash} not found")
+
+        return GitObject.deserialize(obj_file.read_bytes())
+    
+
     def create_tree_from_index(self):
         index= self.load_index()
         if not index:
@@ -343,6 +355,10 @@ class Repository:
 
         return None
 
+    def set_branch_commit(self, current_branch:str, commit_hash: str):
+        branch_file=self.heads_dir / current_branch
+        branch_file.write_text(commit_hash + "\n")
+
         
     def commit(self, message: str, author: str = "Pygit User <user@pygit.com>"):
         #create a tree object from the index (staging area)
@@ -351,6 +367,18 @@ class Repository:
         current_branch=self.get_current_branch()
         parent_commit=self.get_branch_commit(current_branch)
         parent_hashes=[parent_commit] if parent_commit else []
+
+        index = self.load_index()
+        if not index:
+            print("Nothing to commit, working tree clean")
+            return None
+
+        if parent_commit:
+            parent_git_commit_obj = self.load_object(parent_commit)
+            parent_commit_data = Commit.from_content(parent_git_commit_obj.content)
+            if tree_hash == parent_commit_data.tree_hash:
+                print("Nothing to commit, working tree clean")
+                return None
 
         commit=Commit(
             tree_hash=tree_hash,
@@ -362,6 +390,7 @@ class Repository:
 
         commit_hash=self.store_object(commit)
 
+        self.set_branch_commit(current_branch, commit_hash)
         self.save_index({})
 
         print(f"Created commit {commit_hash} on branch {current_branch}")
