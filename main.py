@@ -9,6 +9,7 @@ from typing import List
 from typing import Tuple
 from typing import Dict
 import time
+from typing import Optional
 
 class GitObject:
     def __init__(self,obj_type:str,content:bytes):
@@ -141,7 +142,7 @@ class Tree(GitObject):
             obj_hash=content[null_idx+1:null_idx+21].hex()
             tree.entries.append((mode,name,obj_hash))
 
-            i+=null_idx+21
+            i=null_idx+21
 
         return tree
 
@@ -362,7 +363,7 @@ class Repository:
         
     def commit(self, message: str, author: str = "Pygit User <user@pygit.com>"):
         #create a tree object from the index (staging area)
-        tree_hash = self.create_tree_from_index(self)
+        tree_hash = self.create_tree_from_index()
 
         current_branch=self.get_current_branch()
         parent_commit=self.get_branch_commit(current_branch)
@@ -397,15 +398,48 @@ class Repository:
 
         return commit_hash
 
+    def get_files_from_tree_recursive(self,tree_hash:str,prefix:str=""):
+        files=set()
+
+        try:
+            tree_obj=self.load_object(tree_hash)
+            tree=Tree.from_content(tree_obj.content)
+            #list<tuple<str,str,str>>
+            for mode,name, obj_hash in tree.entries:
+                full_name=f"{prefix}{name}"
+                if mode.startswith("100"):
+                    files.add(name)
+                elif mode.startswith("400"):
+                    subtree_files=self.get_files_from_tree_recursive(obj_hash,full_name)
+                    files.update(subtree_files)
+        except Exception as e:
+            print(f"Warning: colud not read tree {tree_hash}: {e}")
+
+        return files
+
+
     def checkout(self, branch: str, create_branch: bool):
+        previous_branch=self.get_current_branch()
+        files_to_clear=set()
+
+        try:
+            previous_commit_hash = self.get_branch_commit(previous_branch)
+            if previous_commit_hash:
+                prev_commit_object=self.load_object(previous_commit_hash)
+                prev_commit=Commit.from_content(prev_commit_object.content)
+                if prev_commit.tree_hash:
+                    files_to_clear=self.get_files_from_tree_recursive(prev_commit.tree_hash)
+        except Exception:
+            files_to_clear=set()
+
         branch_file = self.heads_dir / branch
         if not branch_file.exists():
             if create_branch:
-                current_branch = self.get_current_branch()
-                current_commit = self.get_branch_commit(current_branch)
+                
+                
 
-                if current_commit:
-                    self.set_branch_commit(branch, current_commit)
+                if previous_commit_hash:
+                    self.set_branch_commit(branch, previous_commit_hash)
                     print(f"Created a new branch {branch}")
                 else:
                     print("No commits yet, cannot create a new branch")
@@ -417,9 +451,32 @@ class Repository:
                 return
 
         self.head_file.write_text(f"ref: refs/heads/{branch}\n")
-        
+
+
+        #restore working directory
+        self.restore_working_directory(branch,files_to_clear)
         print(f"Switched to branch {branch}") 
 
+    def restore_tree(self,tree_hash:str):
+        pass
+    def restore_working_directory(self,branch:str,files_to_clear:set[str]):
+        target_commit_hash=self.get_branch_commit(branch)
+        if not target_commit_hash:
+            return
+
+        #remove files tracked by previous branch
+        for rel_path in sorted(files_to_clear):
+            file_path=self.path/rel_path
+            try:
+                if file_path.is_file():
+                    file_path.unlink()
+            except Exception:
+                pass
+        target_commit_obj=self.load_object(target_commit_hash)
+        target_commit=Commit.from_content(target_commit_obj.content)
+
+        if target_commit.tree_hash:
+            self.restore_tree(target_commit.tree_hash)
 
 def main():
     parser = argparse.ArgumentParser(
