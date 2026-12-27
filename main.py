@@ -397,6 +397,29 @@ class Repository:
 
         return commit_hash
 
+    def checkout(self, branch: str, create_branch: bool):
+        branch_file = self.heads_dir / branch
+        if not branch_file.exists():
+            if create_branch:
+                current_branch = self.get_current_branch()
+                current_commit = self.get_branch_commit(current_branch)
+
+                if current_commit:
+                    self.set_branch_commit(branch, current_commit)
+                    print(f"Created a new branch {branch}")
+                else:
+                    print("No commits yet, cannot create a new branch")
+                    return
+                
+            else:
+                print(f"Branch {branch} not found.")
+                print("Use 'python3 main.py checkout -b {branch}' to create and switch to a new branch")
+                return
+
+        self.head_file.write_text(f"ref: refs/heads/{branch}\n")
+        
+        print(f"Switched to branch {branch}") 
+
 
 def main():
     parser = argparse.ArgumentParser(
@@ -419,6 +442,12 @@ def main():
     commit_parser = subparsers.add_parser("commit", help="Create a new commit")
     commit_parser.add_argument("-m", "--message", help="Commit message", required=True)
     commit_parser.add_argument("--author", help="Author name and email")
+
+    # checkout command
+    checkout_parser = subparsers.add_parser("checkout", help="Move/Create a new branch")
+    checkout_parser.add_argument("branch", help="Branch to switch to")
+    checkout_parser.add_argument("-b", "--create-branch", action="store_true", help="Create and switch to a new branch")
+
 
 
     args = parser.parse_args()
@@ -451,6 +480,13 @@ def main():
 
             author = args.author or "PyGit user <user@pygit.com>"
             repo.commit(args.message, author)
+
+        elif args.command == "checkout":
+            if not repo.git_dir.exists():
+                print("Not a git repository")
+                return
+            repo.checkout(args.branch, args.create_branch) 
+
 
             
     except Exception as e:
