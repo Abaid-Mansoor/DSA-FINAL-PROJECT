@@ -106,8 +106,6 @@ class Blob(GitObject):
     def __init__(self, content:bytes):
         super().__init__("blob", content)
 
-    def get_content(self)->bytes:
-        return self.content
 
 class Tree(GitObject):
     def __init__(self, entries: List[Tuple[str, str, str]] = None):
@@ -408,9 +406,9 @@ class Repository:
             for mode,name, obj_hash in tree.entries:
                 full_name=f"{prefix}{name}"
                 if mode.startswith("100"):
-                    files.add(name)
+                    files.add(full_name)
                 elif mode.startswith("400"):
-                    subtree_files=self.get_files_from_tree_recursive(obj_hash,full_name)
+                    subtree_files=self.get_files_from_tree_recursive(obj_hash, f"{full_name}/")
                     files.update(subtree_files)
         except Exception as e:
             print(f"Warning: colud not read tree {tree_hash}: {e}")
@@ -436,8 +434,6 @@ class Repository:
         if not branch_file.exists():
             if create_branch:
                 
-                
-
                 if previous_commit_hash:
                     self.set_branch_commit(branch, previous_commit_hash)
                     print(f"Created a new branch {branch}")
@@ -457,8 +453,21 @@ class Repository:
         self.restore_working_directory(branch,files_to_clear)
         print(f"Switched to branch {branch}") 
 
-    def restore_tree(self,tree_hash:str):
-        pass
+    def restore_tree(self,tree_hash:str, path=Path):
+        
+        tree_obj=self.load_object(tree_hash)
+        tree=Tree.from_content(tree_obj.content)
+        #list<tuple<str,str,str>>
+        for mode,name, obj_hash in tree.entries:
+            file_path = path / name
+            if mode.startswith("100"):
+                blob_obj = self.load_object(obj_hash)
+                blob = Blob(blob_obj.content)
+                file_path.write_bytes(blob.content)
+            elif mode.startswith("400"):
+                file_path.mkdir(exist_ok=True)
+                self.restore_tree(obj_hash, file_path)
+    
     def restore_working_directory(self,branch:str,files_to_clear:set[str]):
         target_commit_hash=self.get_branch_commit(branch)
         if not target_commit_hash:
@@ -470,13 +479,20 @@ class Repository:
             try:
                 if file_path.is_file():
                     file_path.unlink()
+
+                # Uncommment to achieve removing empty directory functionality    
+                # elif file_path.is_dir():
+                #     if not any(file_path.iterdir()):
+                #         file_path.rmdir()
             except Exception:
                 pass
         target_commit_obj=self.load_object(target_commit_hash)
         target_commit=Commit.from_content(target_commit_obj.content)
 
         if target_commit.tree_hash:
-            self.restore_tree(target_commit.tree_hash)
+            self.restore_tree(target_commit.tree_hash, self.path)
+            
+        self.save_index({})
 
 def main():
     parser = argparse.ArgumentParser(
