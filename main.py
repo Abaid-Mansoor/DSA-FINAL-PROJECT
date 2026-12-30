@@ -65,13 +65,13 @@ class Commit(GitObject):
             lines.append(f"parent {parent}")
 
         lines.append(f"author {self.author} {self.timestamp} +0000")
-        lines.append(f"commiter {self.commiter} {self.timestamp} +0000")
+        lines.append(f"committer {self.commiter} {self.timestamp} +0000")
         lines.append("")
         lines.append(self.message)
         return "\n".join(lines).encode()
 
     @classmethod
-    def from_content(cls,content:bytes)->bytes:
+    def from_content(cls,content:bytes)->Commit:
         lines=content.decode().split("\n")
         tree_hash=None
         parent_hashes=[]
@@ -88,7 +88,7 @@ class Commit(GitObject):
                 author_parts=line[7:].rsplit(" ",2)
                 author=author_parts[0]
                 timestamp=int(author_parts[1])
-            elif line.startswith("commiter "):
+            elif line.startswith("committer "):
                 commiter_parts=line[10:].rsplit(" ",2)
                 commiter=commiter_parts[0]
             elif line=="":
@@ -194,7 +194,7 @@ class Repository:
 
 
     def load_index(self)->Dict[str,str]:
-        if not self.heads_dir.exists():
+        if not self.index_file.exists():
             return {}
 
         try:
@@ -443,7 +443,7 @@ class Repository:
                 
             else:
                 print(f"Branch {branch} not found.")
-                print("Use 'python3 main.py checkout -b {branch}' to create and switch to a new branch")
+                print(f"Use 'python3 main.py checkout -b {branch}' to create and switch to a new branch")
                 return
 
         self.head_file.write_text(f"ref: refs/heads/{branch}\n")
@@ -453,7 +453,7 @@ class Repository:
         self.restore_working_directory(branch,files_to_clear)
         print(f"Switched to branch {branch}") 
 
-    def restore_tree(self,tree_hash:str, path=Path):
+    def restore_tree(self,tree_hash:str, path:Path):
         
         tree_obj=self.load_object(tree_hash)
         tree=Tree.from_content(tree_obj.content)
@@ -563,6 +563,19 @@ class Repository:
 
         return index
 
+
+    def get_all_files(self)->List[Path]:
+        files=[]
+
+        for item in self.path.rglob("*"):
+            if ".pygit" in item.parts:
+                continue
+
+            if item.is_file():
+                files.append(item)
+
+        return files
+
     def status(self):
         #what branch are wo on
         current_branch=self.get_current_branch()
@@ -575,17 +588,80 @@ class Repository:
         if current_commit_hash:
             try:
                 commit_obj=self.load_object(current_commit_hash)
-                commit=Commit.from_content(commit_obj)
+                commit=Commit.from_content(commit_obj.content)
                 if commit.tree_hash:
-                    pass
+                    last_index_files=self.build_index_from_tree(commit.tree_hash)
             except:
                 last_index_files={}
+
+
+        working_files={} #file name -> hash
+
+        for item in self.get_all_files():
+            rel_path=str(item.relative_to(self.path))
+
+            try:
+                content=item.read_bytes()
+                blob=Blob(content)
+                working_files[rel_path]=blob.hash()
+            except:
+                continue
+
+
+        staged_files=[]
+        unstaged_files=[]
+        untracked_files=[]
+        deleted_files=[]
         #what files are satged to commit
+        for file_path in set(index.keys()) | set(last_index_files.keys()):
+            index_hash=index.get(file_path)
+            last_index_hash=last_index_files.get(file_path)
+
+            if index_hash and not last_index_hash:
+                staged_files.append(("new file",file_path))
+            elif index_hash and last_index_hash and index_hash!=last_index_hash:
+                staged_files.append(("modified",file_path))
+
+        if staged_files:
+            print("\nChanges to be commited:")
+            for stage_status,file_path in sorted(staged_files):
+                print(f"   {stage_status}:  {file_path}")
         # what files have been modifed
+
+        for file_path in working_files:
+            if file_path in index:
+                if working_files[file_path]!=index[file_path]:
+                    unstaged_files.append(file_path)
+        if unstaged_files:
+                    print("\nChanges not staged for commit:")
+                    for file_path in sorted(unstaged_files):
+                        print(f"   modified:  {file_path}")
+
         # what files are untracked
+
+        for file_path in working_files:
+            if file_path not in index and file_path not in last_index_files:
+                untracked_files.append(file_path)
+
+        if untracked_files:
+                    print("\nUntracked files:")
+                    for file_path in sorted(untracked_files):
+                        print(f"   untracked:  {file_path}")
+
         # what files have been deleted
-        pass
-            
+        for file_path in index:
+            if file_path not in working_files:
+                deleted_files.append(file_path)
+
+        if deleted_files:
+                            print("\nDeleted files:")
+                            for file_path in sorted(deleted_files):
+                                print(f"   deleted:  {file_path}")
+
+        if not deleted_files and not staged_files and not unstaged_files and not untracked_files:
+            print("\n nothing to commit, working tree clean")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description = "PyGit - A Simple Git Clone!"
