@@ -543,6 +543,48 @@ class Repository:
 
             commit_hash = commit.parent_hashes[0] if commit.parent_hashes else None
             count +=1
+
+    def build_index_from_tree(self,tree_hash:str,prefix:str=""):
+        index={}
+
+        try:
+            tree_obj=self.load_object(tree_hash)
+            tree=Tree.from_content(tree_obj.content)
+            #list<tuple<str,str,str>>
+            for mode,name, obj_hash in tree.entries:
+                full_name=f"{prefix}{name}"
+                if mode.startswith("100"):
+                    index[full_name]=obj_hash
+                elif mode.startswith("400"):
+                    subindex=self.build_index_from_tree(obj_hash, f"{full_name}/")
+                    index.update(subindex)
+        except Exception as e:
+            print(f"Warning: colud not read tree {tree_hash}: {e}")
+
+        return index
+
+    def status(self):
+        #what branch are wo on
+        current_branch=self.get_current_branch()
+        print(f"On branch {current_branch}")
+        index=self.load_index()
+        current_commit_hash=self.get_branch_commit(current_branch)
+
+        last_index_files={}
+        #build the index of the latest commit
+        if current_commit_hash:
+            try:
+                commit_obj=self.load_object(current_commit_hash)
+                commit=Commit.from_content(commit_obj)
+                if commit.tree_hash:
+                    pass
+            except:
+                last_index_files={}
+        #what files are satged to commit
+        # what files have been modifed
+        # what files are untracked
+        # what files have been deleted
+        pass
             
 def main():
     parser = argparse.ArgumentParser(
@@ -580,6 +622,8 @@ def main():
     log_parser = subparsers.add_parser("log", help="Show commit history")
     log_parser.add_argument("-n", "--max-count", type=int, default=10, help="Limit commits shown")
 
+    #status command
+    status_parser=subparsers.add_parser("status",help="Show repository status")
     args = parser.parse_args()
 
     if not args.command:
@@ -630,7 +674,11 @@ def main():
                 return
 
             repo.log(args.max_count)
-
+        elif args.command=="status":
+            if not repo.git_dir.exists():
+                print("Not a git repository")
+                return
+            repo.status()            
 
 
 
